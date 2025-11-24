@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <title>数据巡查系统</title>
+
+    <!-- 引入 Vue2 CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/vue@2/dist/vue.js"></script>
+
+    <!-- 引入 Axios -->
+    <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
+
+    <!-- 引入 Element UI -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/element-ui/lib/theme-chalk/index.css">
+    <script src="https://cdn.jsdelivr.net/npm/element-ui/lib/index.js"></script>
+
+    <!-- 引入 SheetJS -->
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+    <style>
+        body {
+            background: #f7f8fa;
+            padding: 30px;
+        }
+        .card {
+            background: #fff;
+            padding: 20px;
+            margin-bottom: 25px;
+            border-radius: 12px;
+            box-shadow: 0 3px 12px rgba(0,0,0,0.06);
+        }
+        .title {
+            font-size: 20px;
+            margin-bottom: 15px;
+            font-weight: bold;
+            color: #333;
+        }
+    </style>
+</head>
+<body>
+
+<div id="app">
+    <el-row :gutter="20">
+        <el-col :span="16" :offset="4">
+
+            <!-- 🟦 敏感字段配置 -->
+            <div class="card">
+                <div class="title">敏感字段配置</div>
+                <el-input
+                        placeholder="多个敏感词用逗号分隔"
+                        v-model="sensitiveInput"
+                ></el-input>
+                <el-button type="primary" style="margin-top: 12px;" @click="saveSensitive">保存</el-button>
+            </div>
+
+
+            <!-- 🟥 操作区 -->
+            <div class="card">
+                <div class="title">巡查操作</div>
+
+                <el-button type="primary" :loading="loading" @click="startScan">
+                    [[ loading ? "正在巡查中..." : "开始巡查" ]]
+                </el-button>
+                
+                <el-button type="success" :disabled="!formResults.length && !appResults.length" @click="exportResults" style="margin-left: 10px;">
+                    导出结果
+                </el-button>
+
+                <!-- 进度条 -->
+                <el-progress
+                        :percentage="progress"
+                        style="margin-top: 20px;"
+                ></el-progress>
+            </div>
+
+
+
+            <!-- 🟩 表单巡查结果 -->
+            <div class="card">
+                <div class="title">表单巡查结果（Forms）</div>
+
+                <el-alert
+                        v-if="formSummary.total"
+                        type="success"
+                        :closable="false"
+                        style="margin-bottom: 15px;"
+                        :title="'共巡查表单 ' + formSummary.total + ' 个，命中 ' + formSummary.hits + ' 个。'"
+                ></el-alert>
+
+                <el-table :data="formResults" border style="width: 100%;">
+                    <el-table-column prop="formName" label="表单名称" width="200"></el-table-column>
+                    <el-table-column prop="applicationId" label="应用ID" width="260"></el-table-column>
+                    <el-table-column prop="formModelId" label="表单ID" width="260"></el-table-column>
+                    <el-table-column prop="hits" label="命中敏感字段">
+                        <template slot-scope="scope">
+                            <el-tag
+                                    v-for="w in scope.row.hits"
+                                    :key="w"
+                                    type="danger"
+                                    style="margin-right: 5px;"
+                            >
+                                [[ w ]]
+                            </el-tag>
+                        </template>
+                    </el-table-column>
+                </el-table>
+            </div>
+
+
+            <!-- 🟦 应用巡查结果（之前已有） -->
+            <div class="card">
+                <div class="title">应用巡查结果（Apps）</div>
+
+                <el-alert
+                        v-if="appSummary.total"
+                        type="success"
+                        :closable="false"
+                        style="margin-bottom: 15px;"
+                        :title="'共巡查应用 ' + appSummary.total + ' 个，命中 ' + appSummary.hits + ' 个。'"
+                ></el-alert>
+
+                <el-table :data="appResults" border style="width: 100%;">
+                    <el-table-column prop="name" label="应用名称" width="200"></el-table-column>
+                    <el-table-column prop="id" label="应用ID" width="260"></el-table-column>
+                    <el-table-column prop="hits" label="命中敏感字段">
+                        <template slot-scope="scope">
+                            <el-tag
+                                    v-for="w in scope.row.hits"
+                                    :key="w"
+                                    type="danger"
+                                    style="margin-right: 5px;"
+                            >
+                                [[ w ]]
+                            </el-tag>
+                        </template>
+                    </el-table-column>
+                </el-table>
+            </div>
+
+        </el-col>
+    </el-row>
+</div>
+
+<script>
+    new Vue({
+        el: "#app",
+        delimiters: ['[[', ']]'],
+        data() {
+            return {
+                sensitiveInput: "姓名,手机号,身份证,密码,账号", // 默认显示
+                sensitiveWords: [],
+                loading: false,
+                progress: 0,
+
+                // 表单巡查结果
+                formResults: [],
+                formSummary: {
+                    total: 0,
+                    hits: 0
+                },
+
+                // 应用巡查结果（结构保持之前一致）
+                appResults: [],
+                appSummary: {
+                    total: 0,
+                    hits: 0
+                }
+            };
+        },
+        methods: {
+            saveSensitive() {
+                this.sensitiveWords = this.sensitiveInput.split(",").map(w => w.trim());
+                this.$message.success("敏感字段已保存");
+            },
+
+            async startScan() {
+                if (!this.sensitiveWords.length) {
+                    this.saveSensitive();
+                }
+
+                this.loading = true;
+                this.progress = 10;
+
+                try {
+                    // 同时发起两个请求：表单巡查和应用巡查
+                    const [formRes, appRes] = await Promise.all([
+                        axios.post("/scan_forms", {
+                            sensitiveWords: this.sensitiveWords
+                        }),
+                        axios.get("/api/check_apps")
+                    ]);
+
+                    this.progress = 50;
+
+                    // 处理表单巡查结果
+                    if (!formRes.data.success) {
+                        this.$message.error(formRes.data.error || "表单巡查失败");
+                        return;
+                    }
+
+                    this.formResults = formRes.data.result;
+                    this.formSummary.total = formRes.data.totalForms;
+                    this.formSummary.hits = formRes.data.hitCount;
+
+                    // 处理应用巡查结果
+                    if (appRes.data.error) {
+                        this.$message.error(appRes.data.error || "应用巡查失败");
+                        return;
+                    }
+
+                    this.appResults = appRes.data.results;
+                    this.appSummary.total = appRes.data.summary.totalApps;
+                    this.appSummary.hits = appRes.data.summary.hitApps;
+
+                    this.progress = 100;
+                    setTimeout(() => this.progress = 0, 1500);
+
+                    this.$message.success("巡查完成");
+
+                } catch (e) {
+                    console.error(e);
+                    this.$message.error("请求失败：后端报错");
+                } finally {
+                    this.loading = false;
+                }
+            },
+
+            exportResults() {
+                // 创建工作簿
+                const wb = XLSX.utils.book_new();
+                
+                // 处理表单巡查结果
+                if (this.formResults.length > 0) {
+                    const formWsData = this.formResults.map(item => ({
+                        '表单名称': item.formName,
+                        '应用ID': item.applicationId,
+                        '表单ID': item.formModelId,
+                        '命中敏感字段': item.hits.join(', ')
+                    }));
+                    const formWs = XLSX.utils.json_to_sheet(formWsData);
+                    XLSX.utils.book_append_sheet(wb, formWs, '表单巡查结果');
+                }
+                
+                // 处理应用巡查结果
+                if (this.appResults.length > 0) {
+                    const appWsData = this.appResults.map(item => ({
+                        '应用名称': item.name,
+                        '命中敏感字段': item.sensitive.join(', ')
+                    }));
+                    const appWs = XLSX.utils.json_to_sheet(appWsData);
+                    XLSX.utils.book_append_sheet(wb, appWs, '应用巡查结果');
+                }
+                
+                // 导出文件
+                XLSX.writeFile(wb, '数据巡查结果.xlsx');
+            }
+        }
+    });
+</script>
+
+</body>
+</html>
