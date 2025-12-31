@@ -62,7 +62,7 @@
                     [[ loading ? "正在巡查中..." : "开始巡查" ]]
                 </el-button>
                 
-                <el-button type="success" :disabled="!formResults.length && !appResults.length" @click="exportResults" style="margin-left: 10px;">
+                <el-button type="success" :disabled="(formSummary.total === 0 && appSummary.total === 0)" @click="exportResults" style="margin-left: 10px;">
                     导出结果
                 </el-button>
 
@@ -230,25 +230,47 @@
                 const wb = XLSX.utils.book_new();
                 
                 // 处理表单巡查结果
-                if (this.formResults.length > 0) {
-                    const formWsData = this.formResults.map(item => ({
-                        '表单名称': item.formName,
-                        '应用ID': item.applicationId,
-                        '表单ID': item.formModelId,
-                        '命中敏感字段': item.hits.join(', ')
-                    }));
-                    const formWs = XLSX.utils.json_to_sheet(formWsData);
-                    XLSX.utils.book_append_sheet(wb, formWs, '表单巡查结果');
+                if (this.formSummary.total > 0) {
+                    // 导出完整的表单统计信息
+                    const summaryData = [{
+                        '总表单数': this.formSummary.total,
+                        '命中表单数': this.formSummary.hits
+                    }];
+                    const summaryWs = XLSX.utils.json_to_sheet(summaryData);
+                    XLSX.utils.book_append_sheet(wb, summaryWs, '表单巡查统计');
+                    
+                    // 导出命中详细信息
+                    if (this.formResults.length > 0) {
+                        const formWsData = this.formResults.map(item => ({
+                            '表单名称': item.formName,
+                            '应用ID': item.applicationId,
+                            '表单ID': item.formModelId,
+                            '命中敏感字段': item.hits.join(', ')
+                        }));
+                        const formWs = XLSX.utils.json_to_sheet(formWsData);
+                        XLSX.utils.book_append_sheet(wb, formWs, '表单命中详情');
+                    }
                 }
                 
                 // 处理应用巡查结果
-                if (this.appResults.length > 0) {
-                    const appWsData = this.appResults.map(item => ({
-                        '应用名称': item.name,
-                        '命中敏感字段': item.sensitive.join(', ')
-                    }));
-                    const appWs = XLSX.utils.json_to_sheet(appWsData);
-                    XLSX.utils.book_append_sheet(wb, appWs, '应用巡查结果');
+                if (this.appSummary.total > 0) {
+                    // 导出完整的应用统计信息
+                    const appSummaryData = [{
+                        '总应用数': this.appSummary.total,
+                        '命中应用数': this.appSummary.hits
+                    }];
+                    const appSummaryWs = XLSX.utils.json_to_sheet(appSummaryData);
+                    XLSX.utils.book_append_sheet(wb, appSummaryWs, '应用巡查统计');
+                    
+                    // 导出命中详细信息
+                    if (this.appResults.length > 0) {
+                        const appWsData = this.appResults.map(item => ({
+                            '应用名称': item.name,
+                            '命中敏感字段': item.sensitive.join(', ')
+                        }));
+                        const appWs = XLSX.utils.json_to_sheet(appWsData);
+                        XLSX.utils.book_append_sheet(wb, appWs, '应用命中详情');
+                    }
                 }
                 
                 // 导出文件
